@@ -67,7 +67,7 @@ pub fn evaluate_alerts(snapshot: &TelemetrySnapshot, config: &AlertConfig) -> Ve
                 level: AlertLevel::Critical,
                 kind: "vram_oom_risk",
                 message: format!(
-                    "GPU {} VRAM {:.1}% ({} MiB free) — OOM risk!",
+                    "GPU {} VRAM {:.1}% ({} MiB free) - OOM risk!",
                     gpu.index, pct, free_mib
                 ),
             });
@@ -76,7 +76,7 @@ pub fn evaluate_alerts(snapshot: &TelemetrySnapshot, config: &AlertConfig) -> Ve
                 level: AlertLevel::Warn,
                 kind: "vram_high",
                 message: format!(
-                    "GPU {} VRAM {:.1}% ({} MiB free) — approaching limit",
+                    "GPU {} VRAM {:.1}% ({} MiB free) - approaching limit",
                     gpu.index, pct, free_mib
                 ),
             });
@@ -88,7 +88,7 @@ pub fn evaluate_alerts(snapshot: &TelemetrySnapshot, config: &AlertConfig) -> Ve
                     level: AlertLevel::Critical,
                     kind: "thermal_critical",
                     message: format!(
-                        "GPU {} temp {temp}C >= {}C — thermal throttling risk",
+                        "GPU {} temp {temp}C >= {}C - thermal throttling risk",
                         gpu.index, config.temp_crit_c
                     ),
                 });
@@ -128,7 +128,7 @@ pub fn llm_headroom_hint(free_mib: u64) -> &'static str {
     } else if free_mib >= 1800 {
         "1.5B-3B Q4_K_M / small embedder"
     } else {
-        "Tight headroom — OOM risk on LLM load"
+        "Tight headroom - OOM risk on LLM load"
     }
 }
 
@@ -209,6 +209,6 @@ mod tests {
         assert_eq!(llm_headroom_hint(5500), "7B-8B Q4_K_M fits comfortably");
         assert_eq!(llm_headroom_hint(4500), "3B-4B Q4_K_M or 7B partial offload");
         assert_eq!(llm_headroom_hint(2400), "1.5B-3B Q4_K_M / small embedder");
-        assert_eq!(llm_headroom_hint(900), "Tight headroom — OOM risk on LLM load");
+        assert_eq!(llm_headroom_hint(900), "Tight headroom - OOM risk on LLM load");
     }
 }

@@ -42,12 +42,16 @@ jobs:
       - name: Mock CLI duman testi
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          .\target\release\rs-vram-radar.exe --mock --once --warn-pct 95 --crit-pct 99
+          if ($LASTEXITCODE -ne 0) { throw "Expected exit 0 for relaxed mock, got $LASTEXITCODE" }
           .\target\release\rs-vram-radar.exe --mock --once
-          if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for critical mock, got $LASTEXITCODE" }
           $json = .\target\release\rs-vram-radar.exe --mock --json
-          if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for critical mock JSON, got $LASTEXITCODE" }
           $parsed = $json | ConvertFrom-Json
           if (-not $parsed.gpus -or $parsed.gpus.Count -lt 1) { throw "JSON missing gpus" }
+          exit 0
 
       - name: Taşınabilir arşivi paketle
         shell: pwsh
@@ -90,8 +94,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.0' }}
-          name: "rs-vram-radar ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.0' }} — RTX GPU & LLM VRAM Telemetry TUI (Windows x64)"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.2' }}
+          name: "rs-vram-radar ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.2' }} — RTX GPU & LLM VRAM Telemetry TUI (Windows x64)"
           body: |
             ### rs-vram-radar (Taşınabilir Windows x64)
             - **NVML + WDDM PDH Birleşimi:** Windows'ta `nvidia-smi` tarafından `[N/A]` bırakılan süreç bazlı GPU belleğini DXGI (`VendorId == 0x10DE`) ve İngilizce PDH sayaçları ile gerçek MiB cinsinden raporlar.
