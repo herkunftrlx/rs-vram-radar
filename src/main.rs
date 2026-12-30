@@ -27,6 +27,11 @@ struct CliArgs {
 }
 
 fn parse_args() -> Result<Option<CliArgs>, String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    parse_args_from(&args)
+}
+
+fn parse_args_from(args: &[String]) -> Result<Option<CliArgs>, String> {
     let mut cfg = CliArgs {
         once: false,
         json: false,
@@ -36,7 +41,6 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         alert_config: AlertConfig::default(),
     };
 
-    let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -55,42 +59,74 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             "--interval-ms" => {
                 i += 1;
                 let v = args.get(i).ok_or("--interval-ms requires a number")?;
-                cfg.interval_ms = v
+                let ms = v
                     .parse::<u64>()
-                    .map_err(|_| format!("invalid --interval-ms: {v}"))?
-                    .max(100);
+                    .map_err(|_| format!("invalid --interval-ms: {v}"))?;
+                if ms < 100 {
+                    return Err(format!("--interval-ms must be >= 100 (got {ms})"));
+                }
+                cfg.interval_ms = ms;
             }
             "--warn-pct" => {
                 i += 1;
                 let v = args.get(i).ok_or("--warn-pct requires a number")?;
-                cfg.alert_config.warn_pct = v
+                let pct = v
                     .parse::<f64>()
                     .map_err(|_| format!("invalid --warn-pct: {v}"))?;
+                if !pct.is_finite() || !(0.0..=100.0).contains(&pct) {
+                    return Err(format!("--warn-pct must be between 0 and 100 (got {v})"));
+                }
+                cfg.alert_config.warn_pct = pct;
             }
             "--crit-pct" => {
                 i += 1;
                 let v = args.get(i).ok_or("--crit-pct requires a number")?;
-                cfg.alert_config.crit_pct = v
+                let pct = v
                     .parse::<f64>()
                     .map_err(|_| format!("invalid --crit-pct: {v}"))?;
+                if !pct.is_finite() || !(0.0..=100.0).contains(&pct) {
+                    return Err(format!("--crit-pct must be between 0 and 100 (got {v})"));
+                }
+                cfg.alert_config.crit_pct = pct;
             }
             "--temp-warn" => {
                 i += 1;
                 let v = args.get(i).ok_or("--temp-warn requires an integer")?;
-                cfg.alert_config.temp_warn_c = v
+                let temp = v
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --temp-warn: {v}"))?;
+                if !(1..=150).contains(&temp) {
+                    return Err(format!("--temp-warn must be between 1 and 150 (got {temp})"));
+                }
+                cfg.alert_config.temp_warn_c = temp;
             }
             "--temp-crit" => {
                 i += 1;
                 let v = args.get(i).ok_or("--temp-crit requires an integer")?;
-                cfg.alert_config.temp_crit_c = v
+                let temp = v
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --temp-crit: {v}"))?;
+                if !(1..=150).contains(&temp) {
+                    return Err(format!("--temp-crit must be between 1 and 150 (got {temp})"));
+                }
+                cfg.alert_config.temp_crit_c = temp;
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
         i += 1;
+    }
+
+    if cfg.alert_config.warn_pct > cfg.alert_config.crit_pct {
+        return Err(format!(
+            "--warn-pct ({}) must be <= --crit-pct ({})",
+            cfg.alert_config.warn_pct, cfg.alert_config.crit_pct
+        ));
+    }
+    if cfg.alert_config.temp_warn_c > cfg.alert_config.temp_crit_c {
+        return Err(format!(
+            "--temp-warn ({}) must be <= --temp-crit ({})",
+            cfg.alert_config.temp_warn_c, cfg.alert_config.temp_crit_c
+        ));
     }
 
     Ok(Some(cfg))
@@ -398,5 +434,32 @@ fn main() {
     if let Err(e) = run_tui(provider.as_mut(), args) {
         eprintln!("error: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    #[test]
+    fn rejects_invalid_and_inverted_cli_thresholds() {
+        assert!(parse_args_from(&s(&["--warn-pct", "95", "--crit-pct", "80"])).is_err());
+        assert!(parse_args_from(&s(&["--warn-pct", "NaN"])).is_err());
+        assert!(parse_args_from(&s(&["--warn-pct", "-10"])).is_err());
+        assert!(parse_args_from(&s(&["--crit-pct", "105"])).is_err());
+        assert!(parse_args_from(&s(&["--temp-warn", "90", "--temp-crit", "80"])).is_err());
+        assert!(parse_args_from(&s(&["--temp-warn", "0"])).is_err());
+        assert!(parse_args_from(&s(&["--interval-ms", "0"])).is_err());
+        assert!(parse_args_from(&s(&["--interval-ms", "50"])).is_err());
+
+        let valid = parse_args_from(&s(&["--mock", "--once", "--warn-pct", "50", "--crit-pct", "60", "--interval-ms", "250"]))
+            .expect("valid args")
+            .expect("some args");
+        assert!(valid.mock && valid.once);
+        assert_eq!(valid.interval_ms, 250);
     }
 }

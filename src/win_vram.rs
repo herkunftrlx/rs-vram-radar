@@ -82,63 +82,86 @@ impl Drop for PdhQueryHandle {
     }
 }
 
-pub fn query_process_vram(nvidia_luids: &[(u32, u32)]) -> Result<HashMap<u32, (u64, u64)>, String> {
-    let mut raw_query = PDH_HQUERY::default();
-    // SAFETY: Passing null data source opens a live PDH query handle written to raw_query.
-    let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut raw_query) };
-    if status != ERROR_SUCCESS.0 {
-        return Err(format!("PdhOpenQueryW failed: 0x{status:08x}"));
-    }
-    let query = PdhQueryHandle(raw_query);
+pub struct PdhVramReader {
+    query: PdhQueryHandle,
+    ded_counter: PDH_HCOUNTER,
+    shr_counter: PDH_HCOUNTER,
+}
 
-    let ded_path = to_wide_null(DEDICATED_COUNTER);
-    let shr_path = to_wide_null(SHARED_COUNTER);
-    let mut ded_counter = PDH_HCOUNTER::default();
-    let mut shr_counter = PDH_HCOUNTER::default();
+impl PdhVramReader {
+    pub fn new() -> Result<Self, String> {
+        let mut raw_query = PDH_HQUERY::default();
+        // SAFETY: Passing null data source opens a live PDH query handle written to raw_query.
+        let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut raw_query) };
+        if status != ERROR_SUCCESS.0 {
+            return Err(format!("PdhOpenQueryW failed: 0x{status:08x}"));
+        }
+        let query = PdhQueryHandle(raw_query);
 
-    // SAFETY: ded_path and shr_path are valid NUL-terminated UTF-16 strings; handles are valid.
-    let s_ded =
-        unsafe { PdhAddEnglishCounterW(query.0, PCWSTR(ded_path.as_ptr()), 0, &mut ded_counter) };
-    if s_ded != ERROR_SUCCESS.0 {
-        return Err(format!("PdhAddEnglishCounterW(Dedicated) failed: 0x{s_ded:08x}"));
-    }
-    let s_shr =
-        unsafe { PdhAddEnglishCounterW(query.0, PCWSTR(shr_path.as_ptr()), 0, &mut shr_counter) };
-    if s_shr != ERROR_SUCCESS.0 {
-        return Err(format!("PdhAddEnglishCounterW(Shared) failed: 0x{s_shr:08x}"));
+        let ded_path = to_wide_null(DEDICATED_COUNTER);
+        let shr_path = to_wide_null(SHARED_COUNTER);
+        let mut ded_counter = PDH_HCOUNTER::default();
+        let mut shr_counter = PDH_HCOUNTER::default();
+
+        // SAFETY: ded_path and shr_path are valid NUL-terminated UTF-16 strings; handles are valid.
+        let s_ded = unsafe {
+            PdhAddEnglishCounterW(query.0, PCWSTR(ded_path.as_ptr()), 0, &mut ded_counter)
+        };
+        if s_ded != ERROR_SUCCESS.0 {
+            return Err(format!("PdhAddEnglishCounterW(Dedicated) failed: 0x{s_ded:08x}"));
+        }
+        let s_shr = unsafe {
+            PdhAddEnglishCounterW(query.0, PCWSTR(shr_path.as_ptr()), 0, &mut shr_counter)
+        };
+        if s_shr != ERROR_SUCCESS.0 {
+            return Err(format!("PdhAddEnglishCounterW(Shared) failed: 0x{s_shr:08x}"));
+        }
+
+        Ok(Self {
+            query,
+            ded_counter,
+            shr_counter,
+        })
     }
 
-    // SAFETY: Valid open PDH query with registered counters.
-    let collect_status = unsafe { PdhCollectQueryData(query.0) };
-    if collect_status != ERROR_SUCCESS.0 {
-        return Err(format!("PdhCollectQueryData failed: 0x{collect_status:08x}"));
-    }
+    pub fn query(&mut self, nvidia_luids: &[(u32, u32)]) -> Result<HashMap<u32, (u64, u64)>, String> {
+        // SAFETY: Valid open PDH query with registered counters.
+        let collect_status = unsafe { PdhCollectQueryData(self.query.0) };
+        if collect_status != ERROR_SUCCESS.0 {
+            return Err(format!("PdhCollectQueryData failed: 0x{collect_status:08x}"));
+        }
 
-    let mut result: HashMap<u32, (u64, u64)> = HashMap::new();
-    for (counter, is_dedicated) in [(ded_counter, true), (shr_counter, false)] {
-        let samples = read_counter_array(counter)?;
-        for (instance, value) in samples {
-            if value == 0 {
-                continue;
-            }
-            let Some(parsed) = parse_pdh_gpu_instance(&instance) else {
-                continue;
-            };
-            if !nvidia_luids.is_empty()
-                && !nvidia_luids.contains(&(parsed.luid_high, parsed.luid_low))
-            {
-                continue;
-            }
-            let entry = result.entry(parsed.pid).or_insert((0, 0));
-            if is_dedicated {
-                entry.0 = entry.0.saturating_add(value);
-            } else {
-                entry.1 = entry.1.saturating_add(value);
+        let mut result: HashMap<u32, (u64, u64)> = HashMap::new();
+        for (counter, is_dedicated) in [(self.ded_counter, true), (self.shr_counter, false)] {
+            let samples = read_counter_array(counter)?;
+            for (instance, value) in samples {
+                if value == 0 {
+                    continue;
+                }
+                let Some(parsed) = parse_pdh_gpu_instance(&instance) else {
+                    continue;
+                };
+                if !nvidia_luids.is_empty()
+                    && !nvidia_luids.contains(&(parsed.luid_high, parsed.luid_low))
+                {
+                    continue;
+                }
+                let entry = result.entry(parsed.pid).or_insert((0, 0));
+                if is_dedicated {
+                    entry.0 = entry.0.saturating_add(value);
+                } else {
+                    entry.1 = entry.1.saturating_add(value);
+                }
             }
         }
-    }
 
-    Ok(result)
+        Ok(result)
+    }
+}
+
+pub fn query_process_vram(nvidia_luids: &[(u32, u32)]) -> Result<HashMap<u32, (u64, u64)>, String> {
+    let mut reader = PdhVramReader::new()?;
+    reader.query(nvidia_luids)
 }
 
 fn read_counter_array(counter: PDH_HCOUNTER) -> Result<Vec<(String, u64)>, String> {
@@ -166,40 +189,50 @@ fn read_counter_array(counter: PDH_HCOUNTER) -> Result<Vec<(String, u64)>, Strin
     }
 
     let elem_size = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-    let cap = (buf_size as usize).div_ceil(elem_size) + 4;
-    let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); cap];
-    let mut actual_buf_size = (buffer.len() * elem_size) as u32;
-    let mut actual_count = 0u32;
+    let mut cap = (buf_size as usize).div_ceil(elem_size) + 8;
 
-    // SAFETY: buffer is properly aligned for PDH_FMT_COUNTERVALUE_ITEM_W and large enough for actual_buf_size bytes.
-    let status2 = unsafe {
-        PdhGetFormattedCounterArrayW(
-            counter,
-            PDH_FMT_LARGE,
-            &mut actual_buf_size,
-            &mut actual_count,
-            Some(buffer.as_mut_ptr()),
-        )
-    };
-    if status2 != ERROR_SUCCESS.0 {
-        return Err(format!("PdhGetFormattedCounterArrayW(data) failed: 0x{status2:08x}"));
-    }
+    for _attempt in 0..3 {
+        let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); cap];
+        let mut actual_buf_size = (buffer.len() * elem_size) as u32;
+        let mut actual_count = 0u32;
 
-    let count = (actual_count as usize).min(buffer.len());
-    let mut out = Vec::with_capacity(count);
-    for item in &buffer[..count] {
-        if item.szName.is_null() {
+        // SAFETY: buffer is properly aligned for PDH_FMT_COUNTERVALUE_ITEM_W and large enough for actual_buf_size bytes.
+        let status2 = unsafe {
+            PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_LARGE,
+                &mut actual_buf_size,
+                &mut actual_count,
+                Some(buffer.as_mut_ptr()),
+            )
+        };
+        if status2 == PDH_MORE_DATA {
+            let needed = (actual_buf_size as usize).div_ceil(elem_size) + 8;
+            cap = needed.max(cap.saturating_mul(2));
             continue;
         }
-        // SAFETY: PDH writes a valid NUL-terminated UTF-16 string into szName within buffer.
-        let name = unsafe { wide_ptr_to_string(item.szName.0) };
-        // SAFETY: Counter was queried with PDH_FMT_LARGE, so Anonymous.largeValue is the active union variant.
-        let raw_val = unsafe { item.FmtValue.Anonymous.largeValue };
-        let val = if raw_val > 0 { raw_val as u64 } else { 0 };
-        out.push((name, val));
+        if status2 != ERROR_SUCCESS.0 {
+            return Err(format!("PdhGetFormattedCounterArrayW(data) failed: 0x{status2:08x}"));
+        }
+
+        let count = (actual_count as usize).min(buffer.len());
+        let mut out = Vec::with_capacity(count);
+        for item in &buffer[..count] {
+            if item.szName.is_null() {
+                continue;
+            }
+            // SAFETY: PDH writes a valid NUL-terminated UTF-16 string into szName within buffer.
+            let name = unsafe { wide_ptr_to_string(item.szName.0) };
+            // SAFETY: Counter was queried with PDH_FMT_LARGE, so Anonymous.largeValue is the active union variant.
+            let raw_val = unsafe { item.FmtValue.Anonymous.largeValue };
+            let val = if raw_val > 0 { raw_val as u64 } else { 0 };
+            out.push((name, val));
+        }
+        let _ = null_mut::<u8>();
+        return Ok(out);
     }
-    let _ = null_mut::<u8>();
-    Ok(out)
+
+    Err("PdhGetFormattedCounterArrayW exceeded retry budget (PDH_MORE_DATA)".to_string())
 }
 
 /// # Safety

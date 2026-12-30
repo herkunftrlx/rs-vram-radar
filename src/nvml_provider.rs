@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 use nvml_wrapper::enums::device::UsedGpuMemory;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{CpuRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use crate::telemetry::{
     GpuMetrics, ProcessRole, TelemetryProvider, TelemetrySnapshot, VramProcess, ZombieTracker,
@@ -13,36 +14,55 @@ use crate::telemetry::{
 pub struct NvmlProvider {
     nvml: Nvml,
     system: System,
+    cpu_count: f32,
+    last_refresh: Instant,
     zombie_tracker: ZombieTracker,
     #[cfg(windows)]
     nvidia_luids: Vec<(u32, u32)>,
+    #[cfg(windows)]
+    pdh_reader: Option<crate::win_vram::PdhVramReader>,
 }
 
 impl NvmlProvider {
     pub fn new(zombie_min_mib: u64, zombie_ticks: u32) -> Result<Self, String> {
         let nvml = Nvml::init().map_err(|e| format!("NVML init failed: {e}"))?;
         let mut system = System::new_with_specifics(
-            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::nothing())
+                .with_processes(ProcessRefreshKind::everything()),
         )
         .map_err(|e| format!("sysinfo init failed: {e}"))?;
         system.refresh_processes(ProcessesToUpdate::All, true);
+        let cpu_count = system.cpus().len().max(1) as f32;
+        let last_refresh = Instant::now();
 
         #[cfg(windows)]
         let nvidia_luids = crate::win_vram::find_nvidia_adapter_luids();
+        #[cfg(windows)]
+        let pdh_reader = crate::win_vram::PdhVramReader::new().ok();
 
         Ok(Self {
             nvml,
             system,
+            cpu_count,
+            last_refresh,
             zombie_tracker: ZombieTracker::new(zombie_min_mib, zombie_ticks),
             #[cfg(windows)]
             nvidia_luids,
+            #[cfg(windows)]
+            pdh_reader,
         })
     }
 }
 
 impl TelemetryProvider for NvmlProvider {
     fn collect(&mut self) -> Result<TelemetrySnapshot, String> {
+        let elapsed = self.last_refresh.elapsed();
+        if elapsed < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(elapsed));
+        }
         self.system.refresh_processes(ProcessesToUpdate::All, true);
+        self.last_refresh = Instant::now();
 
         let driver_version = self
             .nvml
@@ -117,15 +137,29 @@ impl TelemetryProvider for NvmlProvider {
         }
 
         #[cfg(windows)]
-        let (pdh_map, source_note) = match crate::win_vram::query_process_vram(&self.nvidia_luids) {
-            Ok(map) => (
-                map,
-                format!(
-                    "NVML + WDDM PDH ({} NVIDIA adapter LUID)",
-                    self.nvidia_luids.len()
+        let (pdh_map, source_note) = {
+            if self.pdh_reader.is_none() {
+                self.pdh_reader = crate::win_vram::PdhVramReader::new().ok();
+            }
+            match self.pdh_reader.as_mut() {
+                Some(reader) => match reader.query(&self.nvidia_luids) {
+                    Ok(map) => (
+                        map,
+                        format!(
+                            "NVML + WDDM PDH ({} NVIDIA adapter LUID)",
+                            self.nvidia_luids.len()
+                        ),
+                    ),
+                    Err(e) => {
+                        self.pdh_reader = None;
+                        (HashMap::new(), format!("NVML only (PDH unavailable: {e})"))
+                    }
+                },
+                None => (
+                    HashMap::new(),
+                    "NVML only (PDH unavailable: init failed)".to_string(),
                 ),
-            ),
-            Err(e) => (HashMap::new(), format!("NVML only (PDH unavailable: {e})")),
+            }
         };
 
         #[cfg(not(windows))]
@@ -149,7 +183,8 @@ impl TelemetryProvider for NvmlProvider {
                         .exe()
                         .map(|e| e.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    (n, path, p.memory(), p.cpu_usage())
+                    let norm_cpu = (p.cpu_usage() / self.cpu_count).clamp(0.0, 100.0);
+                    (n, path, p.memory(), norm_cpu)
                 } else {
                     (format!("pid-{pid}"), String::new(), 0, 0.0)
                 };

@@ -1,6 +1,6 @@
 [package]
 name = "rs-vram-radar"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 authors = ["Deniz Ilgaz <herkunftrlx>"]
 description = "NVIDIA RTX GPU & local LLM VRAM telemetry TUI and snapshot CLI for Windows in pure Rust."

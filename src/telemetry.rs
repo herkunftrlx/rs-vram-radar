@@ -68,6 +68,12 @@ impl ProcessRole {
             "taskmgr.exe",
             "nvidia overlay.exe",
             "nvdisplay.container.exe",
+            "system",
+            "registry",
+            "smss.exe",
+            "wininit.exe",
+            "lsass.exe",
+            "services.exe",
         ];
         if DESKTOP_NAMES.contains(&lower_name.as_str()) {
             return Self::Desktop;
@@ -228,7 +234,7 @@ impl ZombieTracker {
         Self {
             idle_counts: HashMap::new(),
             min_vram_bytes: min_vram_mib.saturating_mul(MIB),
-            cpu_idle_threshold: 1.0,
+            cpu_idle_threshold: 0.5,
             trigger_ticks: trigger_ticks.max(1),
         }
     }
@@ -424,6 +430,8 @@ mod tests {
             ProcessRole::classify("Discord.exe", "C:\\Apps\\Discord.exe"),
             ProcessRole::App
         );
+        assert_eq!(ProcessRole::classify("System", ""), ProcessRole::Desktop);
+        assert_eq!(ProcessRole::classify("services.exe", ""), ProcessRole::Desktop);
     }
 
     #[test]

@@ -194,6 +194,12 @@ fn draw_telemetry_cards(frame: &mut Frame, area: Rect, app: &AppState) {
         .map(|c| format!("{c}MHz"))
         .unwrap_or_else(|| "N/A".to_string());
     let power_data: Vec<u64> = app.power_history.iter().copied().collect();
+    let max_hist_power = power_data.iter().copied().max().unwrap_or(0);
+    let power_limit_w = gpu
+        .and_then(|g| g.power_limit_watts())
+        .map(|w| w.ceil() as u64)
+        .unwrap_or(0);
+    let power_max = power_limit_w.max(max_hist_power).max(60);
     frame.render_widget(
         Sparkline::default()
             .block(
@@ -202,7 +208,7 @@ fn draw_telemetry_cards(frame: &mut Frame, area: Rect, app: &AppState) {
                     .title(format!("Pwr {power_str} | SM {sm_str}")),
             )
             .data(&power_data)
-            .max(120)
+            .max(power_max)
             .style(Style::default().fg(Color::LightBlue)),
         cols[3],
     );
@@ -354,8 +360,11 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
 }
 
 fn draw_kill_modal(frame: &mut Frame, area: Rect, pid: u32, name: &str, dedicated_mib: f64) {
-    let width = 56u16.min(area.width.saturating_sub(4));
-    let height = 7u16;
+    let width = 56u16.min(area.width);
+    let height = 7u16.min(area.height);
+    if width == 0 || height == 0 {
+        return;
+    }
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
@@ -381,4 +390,45 @@ fn draw_kill_modal(frame: &mut Frame, area: Rect, pid: u32, name: &str, dedicate
             .block(block),
         popup,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::alerts::AlertConfig;
+    use crate::app::KillConfirm;
+    use crate::telemetry::{MockProvider, TelemetryProvider};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn renders_without_panicking_across_terminal_sizes() {
+        let mut mock = MockProvider::default();
+        let mut snap = mock.collect().expect("mock");
+        // Drive critical alert banner
+        let mut app = AppState::new(
+            snap.clone(),
+            AlertConfig {
+                warn_pct: 50.0,
+                crit_pct: 60.0,
+                ..AlertConfig::default()
+            },
+            false,
+        );
+        snap.gpus[0].power_mw = Some(145_000);
+        app.ingest(snap);
+
+        for (w, h) in [(120, 35), (40, 12), (12, 4)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("test backend");
+            terminal.draw(|f| draw(f, &mut app)).expect("draw normal");
+
+            app.kill_confirm = Some(KillConfirm {
+                pid: 9844,
+                name: "python.exe".to_string(),
+                dedicated_mib: 1120.0,
+            });
+            terminal.draw(|f| draw(f, &mut app)).expect("draw modal");
+            app.kill_confirm = None;
+        }
+    }
 }

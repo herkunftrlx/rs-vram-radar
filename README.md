@@ -68,7 +68,8 @@ Windows WDDM sürücüleri `nvidia-smi` üzerinde süreç bazlı VRAM değerleri
 - **Kaynak:** `NVML + WDDM PDH (1 NVIDIA adapter LUID)`
 - **GPU Telemetri:** `VRAM 1041 / 6141 MiB (17.0%, 4878 MiB free) | Util 0% | Temp 49C | Pwr 18.9W | Clocks SM 2355MHz / Mem 8001MHz`
 - **Süreç bazlı VRAM:** `18/18` aktif GPU sürecinin tamamında sıfır olmayan gerçek MiB değerleri (`dwm.exe 553 MiB [SYS]`, `Discord.exe 249 MiB`, `brave.exe 174 MiB`, `explorer.exe 84.8 MiB [SYS]` vb.).
-- **Testler:** `10/10` birim testi geçer, `cargo clippy --all-targets -- -D warnings` uyarısız (`0`).
+- **Testler:** `12/12` birim/TUI testi geçer (`TestBackend` küçük terminal + CLI doğrulama dahil), `cargo clippy --all-targets -- -D warnings` uyarısız (`0`).
+- **v0.1.1 düzeltmeleri:** `--once`/`--json` gerçek normalize `CPU%` ölçümü, kalıcı `PdhVramReader` ve `PDH_MORE_DATA` yeniden denemesi, `System`/çekirdek servislerin `Desktop` sınıflandırması, katı CLI eşik doğrulaması (`--interval-ms >= 100`, `0..=100`, `warn <= crit`), dinamik güç grafiği üst sınırı ve küçük terminal modal koruması.
 
 ## Mimari & Sınırlamalar
 
