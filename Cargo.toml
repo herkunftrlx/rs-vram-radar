@@ -1,0 +1,36 @@
+[package]
+name = "rs-vram-radar"
+version = "0.1.0"
+edition = "2024"
+authors = ["Deniz Ilgaz <herkunftrlx>"]
+description = "NVIDIA RTX GPU & local LLM VRAM telemetry TUI and snapshot CLI for Windows in pure Rust."
+license = "MIT"
+repository = "https://github.com/herkunftrlx/rs-vram-radar"
+
+[lib]
+name = "rs_vram_radar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rs-vram-radar"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.29.0"
+nvml-wrapper = "0.13.0"
+ratatui = "0.30.2"
+sysinfo = "0.40.5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_Performance",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
